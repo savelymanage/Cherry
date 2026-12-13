@@ -59,7 +59,7 @@ const RES=new Set(FU.concat(NO,ANG,WAKE).map(s=>'data:image/webp;base64,'+s));
 const FULL_AT=99;   // she is full only when her hunger bar shows 100% (it rounds up, so anything above 99)
 let reactT;
 const pet=document.getElementById('pet'),spr=document.getElementById('spr'),bubble=document.getElementById('bubble'),menu=document.getElementById('menu');
-document.getElementById('ver').textContent='page v26 \u00b7 '+(location.protocol==='file:'?'built-in copy':'online');
+document.getElementById('ver').textContent='page v28 \u00b7 '+(location.protocol==='file:'?'built-in copy':'online');
 const IDLE=[1,9],EMOTES=[2,3,4,5,6,7],SIZE=176;   // Cherry's width in px. Bigger number = bigger Cherry (110 was the old size)
 pet.style.width=SIZE+'px';pet.style.height=Math.round(SIZE*122/110)+'px';
 const HEAD=Math.round(207*SIZE/204);          // standing height on screen
@@ -117,7 +117,9 @@ spr.onload=()=>{const w=spr.naturalWidth*K;spr.style.width=w+'px';spr.style.left
   const j=JRS.has(spr.src)||HUS.has(spr.src)||RES.has(spr.src);pet.classList.toggle('skip',JRS.has(spr.src));   // make room above her head for the rope
   bat.style.bottom=(HEAD+(j?40:2))+'px';bubble.style.bottom=(HEAD+(j?66:28))+'px'};
 const showJ=i=>{spr.src='data:image/png;base64,'+JR[i]};
-let ji=0,jt=0;
+let ji=0,jt=0,roping=false,lastRope=0;
+const ROPE_MS=10000;   // how long a jump-rope session lasts
+function rope(){setState('idle',ROPE_MS);roping=true;lastRope=performance.now();ji=0;jt=0;showJ(0)}
 const show=n=>{spr.src='data:image/png;base64,'+F[n]};
 let wset=WK;
 const showW=i=>{spr.src='data:image/png;base64,'+wset[i%wset.length]};
@@ -128,7 +130,7 @@ function say(t,ms){clearTimeout(bubbleT);bubble.textContent=t||lines[Math.floor(
   bubble.classList.add('show');bubbleT=setTimeout(()=>bubble.classList.remove('show'),ms||3000)}
 function setState(s,ms){clearTimeout(reactT);state=s;timer=ms;pet.classList.toggle('eat',s==='eat');pet.classList.toggle('walk',s==='walk');pet.classList.toggle('sleep',s==='sleep');pet.classList.toggle('hungry',s==='hungry');
   if(s==='hungry')hungerAnim(0);
-  if(s==='idle'){ji=0;jt=0;showJ(0)} if(s==='walk'){wi=0;wt=0;pickSet();showW(0)} }
+  if(s==='idle'){ji=0;jt=0;roping=false;show(1)} if(s==='walk'){wi=0;wt=0;pickSet();showW(0)} }
 function react(set,msg){clearTimeout(emoteT);setState('react',0);if(msg)say(msg);let i=0;
   (function f(){if(state!=='react'||dragging)return;
     if(i>=9){setState('idle',1500);return}
@@ -142,7 +144,7 @@ function pick(){
   if(typeof chatOpen!=='undefined'&&chatOpen){setState('idle',3000);return}
   const r=Math.random();
   if(r<.5){const a=Math.random()*Math.PI*2;vx=Math.cos(a);vy=Math.sin(a);dir=vx<0?-1:1;setState('walk',2500+Math.random()*4000)}
-  else if(r<.8){setState('idle',3000+Math.random()*4000)}
+  else if(r<.8){if(Math.random()<.35&&performance.now()-lastRope>25000)rope();else setState('idle',3000+Math.random()*4000)}
   else emote(EMOTES[Math.floor(Math.random()*EMOTES.length)],1600);
 }
 let last=performance.now();
@@ -154,8 +156,9 @@ function tick(now){
     else if(!rest&&state==='sleep'){wake()}
     if(!rest&&starving()&&state!=='hungry'&&state!=='eat'){clearTimeout(emoteT);setState('hungry',0);say("So hungry... feed me")}
     if(state==='hungry'){waited+=dt;if(waited>=AUTO_SNACK_SECONDS*1000)eat(SNACK)}
+    if(chatOpen&&state==='walk')setState('idle',3000);
     if(state!=='sleep'&&state!=='hungry'&&state!=='eat'&&state!=='react'){timer-=dt;if(timer<=0)pick()}
-    if(state==='idle'){jt+=dt;if(jt>=IDLE_MS){jt=0;ji=(ji+1)%9;showJ(ji)}}
+    if(state==='idle'&&roping){jt+=dt;if(jt>=IDLE_MS){jt=0;ji=(ji+1)%9;showJ(ji)}}
     if(state==='walk'){const sp=WALK_SPEED*(SIZE/110)*dt/1000;x+=vx*sp;y+=vy*sp;
       if(x<0){x=0;vx=Math.abs(vx)}if(x>W()){x=W();vx=-Math.abs(vx)}
       if(y<0){y=0;vy=Math.abs(vy)}if(y>H()){y=H();vy=-Math.abs(vy)}
@@ -232,11 +235,13 @@ document.getElementById('quit').onclick=()=>window.mochi&&window.mochi.quit();
 
 // ===== Cherry's brain: a small language model running on THIS computer through Ollama (no API key, nothing leaves your PC) =====
 // 1) install Ollama  2) run once:  ollama pull llama3.2:3b   3) leave Ollama running, then right-click Cherry > Talk to Cherry
-const BRAIN={url:'http://localhost:11434',model:'llama3.2:3b',timeout:60000};   // if that model isn't installed she uses the first one she finds
+const BRAIN={url:'http://127.0.0.1:11434',model:'llama3.2:3b',timeout:60000};   // if that model isn't installed she uses the first one she finds
 const chat=document.getElementById('chat'),chatin=document.getElementById('chatin');
 let chatOpen=false,chatHist=[],thinking=false,brainModel=null,chatT;
 function placeChat(){let lx=x+SIZE+8;if(lx+230>window.innerWidth)lx=x-230-8;chat.style.left=Math.max(4,lx)+'px';chat.style.bottom=Math.max(4,y+30)+'px'}
-function openChat(){chatOpen=true;chat.style.display='block';placeChat();chatin.focus();bumpChat()}
+function openChat(){chatOpen=true;if(state==='walk'||state==='emote'||roping)setState('idle',3000);   // freeze her where she is
+  chat.style.display='block';placeChat();try{window.focus();window.mochi&&window.mochi.focus&&window.mochi.focus()}catch(e){}
+  setOver(true);setTimeout(()=>chatin.focus(),50);bumpChat()}
 function closeChat(){chatOpen=false;chat.style.display='none';chatin.blur()}
 function bumpChat(){clearTimeout(chatT);chatT=setTimeout(closeChat,45000)}   // closes by itself so it never blocks your clicks
 async function pickModel(){if(brainModel)return brainModel;
@@ -264,8 +269,10 @@ async function sendChat(){const v=chatin.value.trim();if(!v||thinking)return;cha
   catch(e){const m=String(e&&e.message||e);
     say(m==='nomodel'?"My brain is empty! In a terminal run: ollama pull llama3.2:3b":
         e&&e.name==='AbortError'?"Hmm... I'm thinking too slowly. Try again?":
-        "I can't reach my brain... is Ollama running?",7000)}
+        /403/.test(m)?"Ollama blocked me (403). Set OLLAMA_ORIGINS to * and restart Ollama.":
+        "I can't reach my brain... ["+m+" | "+location.protocol+"//"+(location.host||'file')+"]",9000);console.error('Cherry brain error:',e)}
   thinking=false;bumpChat()}
+chat.addEventListener('mousedown',()=>{setOver(true);setTimeout(()=>chatin.focus(),0)});
 chatin.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();sendChat()}else if(e.key==='Escape')closeChat();else bumpChat()});
 document.getElementById('talk').onclick=()=>{menu.style.display='none';pet.classList.remove('menuopen');
   if(state==='sleep'){say('zzz...');return}openChat()};
